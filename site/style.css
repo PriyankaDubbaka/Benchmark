@@ -98,6 +98,7 @@ table.grid tr.click:hover td { background: var(--accent-soft); }
 
 button.btn, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; border-radius: var(--radius); cursor: pointer; }
 button.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+@media (prefers-color-scheme: dark) { button.btn.primary { color: var(--bam-dark); } }
 button.btn:disabled { opacity: .45; cursor: not-allowed; }
 input, select, textarea { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -161,9 +162,9 @@ del { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--
 .chart .gridline { stroke: var(--line); stroke-width: 1; }
 .chart .axis { stroke: var(--muted); stroke-width: 1; }
 .chart .pt { cursor: pointer; }
-.chart .pt circle { fill: var(--c-gen); stroke: var(--panel); stroke-width: 2; }
+.chart .pt circle:not(.mk):not(.hit) { fill: var(--c-gen); stroke: var(--panel); stroke-width: 2; }
 .chart .pt text { fill: var(--ink); font-size: 11px; }
-.chart .pt:hover circle { fill: var(--bam-dark); }
+.chart .pt:hover circle:not(.mk):not(.hit) { fill: var(--ink); }
 th.cost, td.cost { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
 
 /* 95% interval under a score */
@@ -281,4 +282,5 @@ svg.key { width: 14px; height: 14px; flex: none; overflow: visible; }
 }
 .chart .pt text { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
 /* Jump targets clear the sticky header and jump bar. */
-#sec-table, #sec-classes, .charthead, #ch-progress { scroll-margin-top: calc(var(--top-h, 58px) + 52px); }
+#sec-table, #sec-classes, .charthead, #ch-progress { scroll-margin-top: calc(var(--top-h, 58px) + var(--nav-h, 44px) + 8px); }
+[data-jump]:focus { outline: none; }

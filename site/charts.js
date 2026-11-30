@@ -28,6 +28,8 @@ const finite = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 // Long names are cut in the chart and shown whole in the tooltip.
 const clip = (s, n = 26) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const label = (name) => clip(shortName(name));
+// A text that may be wider than its room is squeezed to fit. Verdana at 11.5px is at most about 8 units a character.
+const fit = (s, room) => (s.length * 8 > room ? ` textLength="${room}" lengthAdjust="spacingAndGlyphs"` : "");
 
 const X_AXES = [
   ["eur_per_1000_pages", "Cost", "€ per 1,000 pages", (x) => (x === 0 ? "€0 (CPU)" : x < 1 ? `€${x.toFixed(2)}` : `€${x.toFixed(1)}`)],
@@ -63,12 +65,12 @@ function leaders(rows, track = "open", view = "all") {
   const items = rows.filter((r) => r[track]).map((r) => ({ r, s: r[track], p: lbPick(r[track], view) }))
     .filter((it) => it.p && finite(it.p.scores.overall) !== null);
   if (items.length < 2) return "";
-  const link = (it) => `<a href="#/system/${encodeURIComponent(it.r.system)}">${esc(label(nm(it)))}</a>`;
+  const link = (it) => { let id; try { id = encodeURIComponent(it.r.system); } catch { return esc(label(nm(it))); } return `<a href="#/system/${id}">${esc(label(nm(it)))}</a>`; };
   const top = Math.max(...items.map((it) => it.p.scores.overall));
   const near = items.filter((it) => it.p.scores.overall >= top - NEAR - 1e-9); // 1e-9: .20 - .05 is not exactly .15
   // Best first; equal values in name order, so the leader does not depend on the order of the file.
   const rank = (list, get, low = false) => list.map((it) => ({ it, v: finite(get(it)) })).filter((x) => x.v !== null)
-    .sort((a, b) => (low ? a.v - b.v : b.v - a.v) || nm(a.it).localeCompare(nm(b.it)));
+    .sort((a, b) => (low ? a.v - b.v : b.v - a.v) || nm(a.it).localeCompare(nm(b.it)) || (a.it.r.system < b.it.r.system ? -1 : a.it.r.system > b.it.r.system ? 1 : 0));
   const tile = (k, ranked, fmt, how, note = "") => {
     if (!ranked.length) return "";
     const [a, b] = ranked;
@@ -85,7 +87,8 @@ function leaders(rows, track = "open", view = "all") {
   const iv = best[0].it.p.ci95?.overall;
   const overlap = iv ? best.slice(1).filter((x) => { const o = x.it.p.ci95?.overall; return o && o[1] >= iv[0] && o[0] <= iv[1]; }).length : 0;
   const small = items.filter((it) => { const b = paramsB(it.r.card?.params); return b !== null && b <= 4; });
-  const de = items.filter((it) => it.s.by_lang?.de?.pages >= FEW_PAGES);
+  // German pages: any system with a German score on enough pages, whether or not it has an Overall.
+  const de = rows.filter((r) => r[track]?.by_lang?.de?.pages >= FEW_PAGES).map((r) => ({ r, s: r[track], p: null }));
   const p100 = (x) => pct(x);
   const euro = (x) => (x === 0 ? `€0 <small>on the CPU</small>` : `€${x < 1 ? x.toFixed(2) : x.toFixed(1)} <small>per 1k pages</small>`);
   const sec = (x) => `${x.toFixed(1)} s <small>per page</small>`;
@@ -119,14 +122,17 @@ function logTicks(lo, hi) {
   if (!out.length) out.push(+(10 ** ((lo + hi) / 2)).toPrecision(2)); // a narrow range still gets one labelled tick
   return out;
 }
-const tickLabel = (v) => (v >= 1000 ? fmtN(v) : v >= 1 ? String(v) : String(+v.toPrecision(1)));
+const tickLabel = (v) => (v >= 1000 ? fmtN(v) : v >= 1 ? String(+v.toPrecision(3)) : String(+v.toPrecision(2)));
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 function yRange(ys) {
-  let ymin = Math.max(0, Math.floor(Math.min(...ys) * 10 - 0.5) / 10), ymax = Math.min(1, Math.ceil(Math.max(...ys) * 10 + 0.3) / 10);
+  const lo = Math.min(...ys), hi = Math.max(...ys); // scores are 0 to 1; anything outside still stays on the plot
+  let ymin = Math.min(lo, Math.max(0, Math.floor(lo * 10 - 0.5) / 10)), ymax = Math.max(hi, Math.min(1, Math.ceil(hi * 10 + 0.3) / 10));
   if (ymax - ymin < 0.1) { ymin = Math.max(0, ymax - 0.2); if (ymax - ymin < 0.1) ymax = ymin + 0.2; }
   return [ymin, ymax];
 }
-// Keep a label inside the plot vertically; placeLabels only checks left and right.
+// placeLabels only checks left and right, so mark everything above and below the plot as taken. If no spot is
+// free it returns its first choice, which is then clamped inside the plot as a last resort.
+const fence = (T, bottom) => [{ x1: -1e5, x2: 1e5, y1: -1e5, y2: T }, { x1: -1e5, x2: 1e5, y1: bottom, y2: 1e5 }];
 const inside = (pick, T, bottom) => [pick[0], Math.min(bottom - 4, Math.max(T + 10, pick[1])), pick[2]];
 // Spearman rank correlation, ties given their mean rank.
 function spearman(xs, ys) {
@@ -153,7 +159,8 @@ function valueChart(points, xKey) {
   const [ymin, ymax] = yRange(all.map((p) => p.y));
   const X = (x) => (x === 0 ? L0 + Z / 2 : L + ((Math.log10(x) - lo) / (hi - lo)) * (W - L - R));
   const Y = (y) => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B);
-  const mx = median(all.map((p) => p.x)), my = median(all.map((p) => p.y));
+  // Cut across at the lower median: always one of the values shown, so it sits on the axis even when it is €0.
+  const xs = all.map((p) => p.x).sort((a, b) => a - b), mx = xs[Math.floor((xs.length - 1) / 2)], my = median(all.map((p) => p.y));
   const yt = []; for (let v = ymin; v <= ymax + 1e-9; v += 0.1) yt.push(+v.toFixed(1));
   const grid = yt.map((v) => `<line x1="${L0}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="gridline"/><text x="${L0 - 8}" y="${Y(v) + 4}" text-anchor="end">${Math.round(v * 100)}</text>`).join("")
     + (pos.length ? logTicks(lo, hi).map((v) => `<text x="${X(v)}" y="${H - B + 18}" text-anchor="middle">${tickLabel(v)}</text>`).join("") : "")
@@ -164,26 +171,28 @@ function valueChart(points, xKey) {
     <text class="quadlabel" x="${qx0 + 8}" y="${Y(my) - 8}">Higher score, ${better}</text>
     <line class="med" x1="${qx1}" x2="${qx1}" y1="${T}" y2="${H - B}"/><line class="med" x1="${qx0}" x2="${W - R}" y1="${Y(my)}" y2="${Y(my)}"/>`;
   // Frontier: walk from cheapest to dearest (best score first on equal cost) and keep each point that beats every cheaper one.
+  // Systems with exactly the same cost and score as a frontier point are on it too.
   let best = -Infinity;
   const front = [...all].sort((a, b) => a.x - b.x || b.y - a.y).filter((p) => (p.y > best ? ((best = p.y), true) : false));
+  const onFront = (p) => front.some((f) => f.x === p.x && f.y === p.y);
   const path = front.map((p, i) => (i ? `H${X(p.x)} V${Y(p.y)}` : `M${X(p.x)} ${Y(p.y)}`)).join(" ");
   const named = new Set([...front, ...[...all].sort((a, b) => b.y - a.y).slice(0, 3)]);
   const order = [...all].sort((a, b) => b.y - a.y);
   const labelled = order.filter((p) => named.has(p));
   const boxes = all.map((p) => ({ x1: X(p.x) - 7, x2: X(p.x) + 7, y1: Y(p.y) - 7, y2: Y(p.y) + 7 }));
-  boxes.push({ x1: qx0, x2: qx0 + 170, y1: Y(my) - 22, y2: Y(my) });
+  boxes.push({ x1: qx0, x2: qx0 + 170, y1: Y(my) - 22, y2: Y(my) }, ...fence(T, H - B));
   const picks = placeLabels(labelled.map((p) => ({ cx: X(p.x), cy: Y(p.y), label: label(p.name) })), boxes, W, L0);
   const lab = new Map(labelled.map((p, i) => [p, inside(picks[i], T, H - B)]));
   const dots = order.reverse().map((p) => {
     const at = lab.get(p);
-    return `<g class="pt ${front.includes(p) ? "front" : ""}" data-sys="${esc(p.sys)}" tabindex="0" role="img" ${tipAttr([p.name, `${typeLabel(p.type)}${p.params ? " · " + p.params : ""}`, `Overall ${pct(p.y)}`, `${xName} ${fmt(p.x)}`])}>
+    return `<g class="pt ${onFront(p) ? "front" : ""}" data-sys="${esc(p.sys)}" tabindex="0" role="img" ${tipAttr([p.name, `${typeLabel(p.type)}${p.params ? " · " + p.params : ""}`, `Overall ${pct(p.y)}`, `${xName} ${fmt(p.x)}`])}>
       <circle class="hit" cx="${X(p.x)}" cy="${Y(p.y)}" r="11"/>${marker(p.type, X(p.x), Y(p.y))}
       ${at ? `<text x="${at[0]}" y="${at[1]}" text-anchor="${at[2]}" aria-hidden="true">${esc(label(p.name))}</text>` : ""}</g>`;
   }).join("");
   return `<div class="scroll plot"><svg class="chart" data-chart="value" viewBox="0 0 ${W} ${H}" role="group" aria-label="Overall score against ${esc(xName.toLowerCase())}, one mark per system">
     ${quad}${grid}<line x1="${L0}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="axis"/>
     ${chS.pareto && front.length > 1 ? `<path class="step" d="${path}"/>` : ""}
-    <text x="${(L + W - R) / 2}" y="${H - 8}" text-anchor="middle" class="label">${esc(xName)} (log scale, better to the left)</text>
+    <text x="${(L + W - R) / 2}" y="${H - 8}" text-anchor="middle" class="label">${esc(xName)} (${pos.length ? "log scale, " : ""}better to the left)</text>
     <text x="14" y="${(T + H - B) / 2}" text-anchor="middle" class="label" transform="rotate(-90 14 ${(T + H - B) / 2})">Overall</text>
     ${dots}</svg></div>`;
 }
@@ -203,10 +212,10 @@ function rankedBars(items, key, isScore) {
     const y = T + i * rowH;
     return `<g class="pt bar" data-sys="${esc(p.sys)}" tabindex="0" role="img" ${tipAttr([p.name, typeLabel(p.type), fmt(p.v)])}>
       <rect class="hit" x="0" y="${y}" width="${W}" height="${rowH}"/>
-      <text x="${N - 24}" y="${y + 15}" text-anchor="end" class="name" aria-hidden="true">${esc(label(p.name))}</text>
+      <text x="${N - 24}" y="${y + 15}" text-anchor="end" class="name" aria-hidden="true"${fit(label(p.name), N - 30)}>${esc(label(p.name))}</text>
       ${marker(p.type, N - 12, y + rowH / 2, 4)}
-      <rect class="mk t-${p.type}" x="${N}" y="${y + 4}" width="${BW(p.v)}" height="${rowH - 8}" rx="2"/>
-      <text x="${N + BW(p.v) + 6}" y="${y + 15}" class="val" aria-hidden="true">${fmt(p.v)}</text></g>`;
+      ${p.v > 0 ? `<rect class="mk t-${p.type}" x="${N}" y="${y + 4}" width="${BW(p.v)}" height="${rowH - 8}" rx="2"/>` : ""}
+      <text x="${N + (p.v > 0 ? BW(p.v) : 0) + 6}" y="${y + 15}" class="val" aria-hidden="true">${fmt(p.v)}</text></g>`;
   }).join("");
   const more = ranked.length > BAR_TOP ? `<label class="chk"><input type="checkbox" data-all ${chS.all ? "checked" : ""}> Show all ${ranked.length}, not only the best ${BAR_TOP}</label>` : "";
   return `${more}<div class="scroll plot"><svg class="chart bars" data-chart="bars" viewBox="0 0 ${W} ${H}" role="group" aria-label="Systems ranked">${grid}${bars}</svg></div>`;
@@ -227,7 +236,7 @@ function sizeChart(pts) {
   const bands = new Map();
   for (const p of pts) { const k = Math.round(Math.log10(p.b) * 2); if (!bands.has(k) || bands.get(k).y < p.y) bands.set(k, p); }
   const named = [...bands.values()].sort((a, b) => b.y - a.y);
-  const boxes = pts.map((p) => ({ x1: X(p.b) - 7, x2: X(p.b) + 7, y1: Y(p.y) - 7, y2: Y(p.y) + 7 }));
+  const boxes = [...pts.map((p) => ({ x1: X(p.b) - 7, x2: X(p.b) + 7, y1: Y(p.y) - 7, y2: Y(p.y) + 7 })), ...fence(T, H - B)];
   const picks = placeLabels(named.map((p) => ({ cx: X(p.b), cy: Y(p.y), label: label(p.name) })), boxes, W, L);
   const lab = new Map(named.map((p, i) => [p, inside(picks[i], T, H - B)]));
   const dots = pts.map((p) => {
@@ -293,14 +302,28 @@ function wireCharts(root, redraw) {
   if (pr) pr.onchange = () => { chSet("pareto", pr.checked); again("[data-pareto]"); };
   const all = root.querySelector("[data-all]");
   if (all) all.onchange = () => { chSet("all", all.checked); again("[data-all]"); };
-  // Jump links: drop any whose section is not on the page, and keep the targets clear of the sticky bars.
-  root.querySelectorAll("[data-goto]").forEach((b) => { if (!document.getElementById(b.dataset.goto)) b.remove(); });
+  // Jump links: only to sections that show something (a chart head has a PNG button only when its chart was
+  // drawn). Moving there also moves the keyboard focus, so Tab carries on from the section.
+  root.querySelectorAll("[data-goto]").forEach((b) => {
+    const t = document.getElementById(b.dataset.goto);
+    if (!t || (t.id.startsWith("ch-") && !t.querySelector("[data-png]"))) { b.remove(); return; }
+    b.onclick = () => {
+      t.setAttribute("tabindex", "-1");
+      t.setAttribute("data-jump", "");
+      t.scrollIntoView({ behavior: "smooth", block: "start" });
+      t.focus({ preventScroll: true });
+    };
+  });
+  const nav = root.querySelector(".secnav");
+  if (nav && !nav.querySelector("button")) nav.remove();
   setTopHeight();
   wireTips(root);
 }
 function setTopHeight() {
   const top = document.querySelector("header.top");
   if (top) document.documentElement.style.setProperty("--top-h", `${top.offsetHeight}px`);
+  const nav = document.querySelector(".secnav");
+  if (nav) document.documentElement.style.setProperty("--nav-h", `${nav.offsetHeight}px`);
 }
 window.addEventListener("resize", setTopHeight);
 

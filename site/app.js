@@ -268,10 +268,11 @@ function lbPick(s, view) {
   return { pages: v.pages, scores: { ...v, e5_record_f1: whole ? s.scores.e5_record_f1 ?? null : null }, ci95: v.ci95 || null };
 }
 const ownDrafts = (s) => s.counts.own_draft_pages ?? (s.excluding_own_drafts ? s.counts.pages - s.excluding_own_drafts.pages : 0);
-// "12B", "0.9B", "258M", "about 1B", "4B effective (8B with embeddings)": the first number. Null when there is none.
+// "12B", "0.9B", "258M", "about 1B", "4B effective (8B with embeddings)": the first number. "8x2B" is 16B in total.
+// Null when there is none.
 function paramsB(p) {
-  const m = String(p ?? "").match(/(\d+(?:\.\d+)?)\s*([BM])(?![A-Za-z])/i);
-  return m ? parseFloat(m[1]) / (m[2].toUpperCase() === "M" ? 1000 : 1) : null;
+  const m = String(p ?? "").match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*([BM])(?![A-Za-z])/i);
+  return m ? (m[1] ? +m[1] : 1) * parseFloat(m[2]) / (m[3].toUpperCase() === "M" ? 1000 : 1) : null;
 }
 const isPermissive = (lic) => /^(apache|mit|bsd)/i.test(String(lic ?? "").trim());
 function monthIndex(rel) { // "2026-03" or "2026-03-19" -> months since year 0; "2026" counts as January
@@ -322,7 +323,7 @@ async function leaderboard() {
     const best = {};
     for (const [k] of METRICS) best[k] = Math.max(...items.map((it) => it.p?.scores[k] ?? -1));
     for (const [k] of COSTS) {
-      const xs = items.map((it) => it.s.cost?.[k]).filter((x) => x !== null && x !== undefined && x > 0);
+      const xs = items.map((it) => costVal(it.s.cost, k)).filter((x) => x !== null); // €0 on the CPU counts as best
       best[k] = xs.length ? Math.min(...xs) : null;
     }
     const arrow = (k) => (lbS.sort === k ? (lowIsGood(k) ? " ↑" : " ↓") : "");
@@ -335,8 +336,9 @@ async function leaderboard() {
       }).join("");
       const costs = COSTS.filter(([k]) => show(k)).map(([k, , , fmt]) => {
         const x = finite(s.cost?.[k]); // a string or Infinity in the JSON shows as a dash, not an error
-        const cut = k === "output_tokens_per_page" && s.cost?.truncated_pages ? ` <span class="small muted" title="Replies cut off at max_tokens">${s.cost.truncated_pages} cut</span>` : "";
-        return `<td class="num cost ${items.length > 1 && x && x === best[k] ? "best" : ""}">${x === null || x === undefined ? "—" : fmt(x)}${cut}</td>`;
+        const cutN = finite(s.cost?.truncated_pages);
+        const cut = k === "output_tokens_per_page" && cutN ? ` <span class="small muted" title="Replies cut off at max_tokens">${cutN} cut</span>` : "";
+        return `<td class="num cost ${items.length > 1 && x !== null && x === best[k] ? "best" : ""}">${x === null || x === undefined ? "—" : fmt(x)}${cut}</td>`;
       }).join("");
       const n = ownDrafts(s);
       const dagger = n > 0 ? ` <span class="dagger" title="Labels for ${n} of ${s.counts.pages} pages started from this system's own draft. The fair view leaves those pages out for this system.">†</span>` : "";
@@ -345,7 +347,7 @@ async function leaderboard() {
         <td><b>${esc(r.card.name || r.system)}</b>${dagger}<div class="small muted">${esc(r.card.params || "")} · ${esc(r.card.license || "")}${r.card.slice ? " · " + esc(r.card.slice) : ""}</div></td>
         ${cells}${costs}<td class="num">${pages}${p && p.pages < 5 ? ' <span class="pill draft" title="This score rests on too few pages to mean much.">few pages</span>' : ""}${s.publishable === false ? ' <span class="pill draft" title="Fewer than 20 pages: internal only">internal</span>' : ""}${s.counts.gold_pages_not_predicted ? ` <span class="pill no" title="${s.counts.gold_pages_not_predicted} annotated pages were added after this run. Rerun the system to cover them.">stale</span>` : ""}${s.scorer_current === false ? ' <span class="pill draft" title="Scored with an older version of the metrics. Run bambench rescore to update it; no model run is needed.">old scoring</span>' : ""}</td><td class="small muted">${esc(s.finished.slice(0, 10))}</td></tr>`;
     }).join("");
-    const price = all.find((r) => r[track].cost)?.[track].cost.eur_per_hour;
+    const price = finite(all.find((r) => r[track].cost)?.[track].cost.eur_per_hour);
     const opts = (xs, cur) => xs.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("");
     const sel = (ctl, label, xs, cur) => `<label class="ctl">${label}<select data-ctl="${ctl}">${opts(xs, cur)}</select></label>`;
     const filtering = lbS.lic !== "any" || lbS.pub !== "any" || lbS.size !== "any" || lbS.type !== "any" || lbS.fit;
@@ -409,7 +411,6 @@ async function leaderboard() {
       if (svg) downloadSvgPng(svg, `bambench-${b.dataset.png}-${track}-${todayIso()}.png`).catch((e) => toast(e.message));
     }));
     wireCharts($app, draw);
-    $app.querySelectorAll("[data-goto]").forEach((b) => (b.onclick = () => document.getElementById(b.dataset.goto)?.scrollIntoView({ behavior: "smooth", block: "start" })));
     if (focus) $app.querySelector(`[data-ctl="${focus}"]`)?.focus();
   };
   draw();
@@ -613,7 +614,7 @@ async function systemDetail(id) {
       ["Weights revision", rev ? `<code title="${esc(rev)}">${esc(rev.slice(0, 12))}</code>` : nr],
       ["Time", s.runtime_s != null ? `${esc(s.runtime_s)} s${c?.seconds_per_page != null ? ` (${esc(c.seconds_per_page)} s per page)` : ""}` : nr],
       ["Cost", c?.eur_per_1000_pages != null ? `about €${esc(c.eur_per_1000_pages)} per 1,000 pages` : nr],
-      ["Tokens", c?.output_tokens_per_page != null ? `${esc(c.prompt_tokens_per_page)} in, ${esc(c.output_tokens_per_page)} out per page${c.truncated_pages ? `, ${c.truncated_pages} replies cut off` : ""}` : nr],
+      ["Tokens", c?.output_tokens_per_page != null ? `${esc(c.prompt_tokens_per_page)} in, ${esc(c.output_tokens_per_page)} out per page${finite(c.truncated_pages) ? `, ${finite(c.truncated_pages)} replies cut off` : ""}` : nr],
     ];
     return `<h3>${t} track ${trackPill(t)}</h3><div class="scroll"><table class="grid kv">${line.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table></div>`;
   };
