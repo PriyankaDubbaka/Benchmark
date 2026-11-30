@@ -76,7 +76,7 @@ async function overview() {
       ${agreeTile(ov.agreement)}
       <div class="tile"><div class="k">Release</div><div class="v">Nov 30</div><div class="s">v0.1, annotated pages frozen before the final runs</div></div>
     </div>
-    ${lb.filter((r) => r.open).length > 1 ? `<h2>Leaders at a glance</h2><p class="lead">Open track, all scored pages. Each tile names the leader and the runner-up. Click a name for the system page.</p>${leaders(lb, "open", "all")}` : ""}
+    ${leaders(lb, "open", "all")}
     <h2>Leaderboard, top systems</h2>
     ${lb.length ? `<div class="scroll"><table class="grid"><tr><th>System</th><th class="num">Open overall</th><th class="num">Closed overall</th></tr>${top}</table></div>
       <p class="small"><a href="#/leaderboard">Full leaderboard</a></p>` : `<p class="muted">No results yet. ${STATIC ? "Results appear here once summaries are committed to the repository." : 'Start one under <a href="#/runs">Runs</a>.'}</p>`}
@@ -334,7 +334,7 @@ async function leaderboard() {
         return `<td class="num ${items.length > 1 && v !== null && v === best[k] ? "best" : ""}">${pct(v)}${ci(p, k)}</td>`;
       }).join("");
       const costs = COSTS.filter(([k]) => show(k)).map(([k, , , fmt]) => {
-        const x = s.cost?.[k];
+        const x = finite(s.cost?.[k]); // a string or Infinity in the JSON shows as a dash, not an error
         const cut = k === "output_tokens_per_page" && s.cost?.truncated_pages ? ` <span class="small muted" title="Replies cut off at max_tokens">${s.cost.truncated_pages} cut</span>` : "";
         return `<td class="num cost ${items.length > 1 && x && x === best[k] ? "best" : ""}">${x === null || x === undefined ? "—" : fmt(x)}${cut}</td>`;
       }).join("");
@@ -382,9 +382,9 @@ async function leaderboard() {
       ${agreeLine(ov?.agreement, track)}
       ${all.length ? `${toolbar}
         <p class="small muted">Showing ${items.length} of ${all.length} ${all.length === 1 ? "system" : "systems"} with a result on this track, sorted by ${esc(metricLabel(lbS.sort))}. ${mod.systems.length} systems are in the benchmark; the others are listed with their status under <a href="#/models">Models</a>.</p>
-        ${secNav(items.length > 1)}
+        ${secNav()}
         ${items.length ? `<div class="scroll" id="sec-table"><table class="grid"><tr><th class="num">#</th><th>System</th>${head}<th class="num">Pages</th><th>Run</th></tr>${body}</table></div>` : `<p class="muted">No system matches these filters.</p>`}
-        <div id="sec-classes">${classResults(rows, track)}</div>
+        ${((c) => (c ? `<div id="sec-classes">${c}</div>` : ""))(classResults(rows, track))}
         <section id="sec-charts">${lbCharts(items)}</section>
         <div id="ch-progress">${chartHead("Progress over time", "progress", prog)}</div>${prog}
         ${undated && prog.includes("<svg") ? `<p class="small muted">${undated} system${undated === 1 ? " has" : "s have"} no release date and ${undated === 1 ? "is" : "are"} left out.</p>` : ""}`
@@ -458,8 +458,9 @@ function placeLabels(dots, boxes, W, L) {
 const shortName = (n) => n.replace(/\s*\(.*\)$/, "");
 
 // Jump links along the leaderboard, like a table of contents. Buttons, because the hash is the route.
-function secNav(charts) {
-  const to = [["sec-table", "Table"], ["sec-classes", "By class"], ...(charts ? [["ch-value", "Score against cost"], ["ch-bars", "Ranked"], ["ch-size", "Size"], ["ch-progress", "Over time"]] : [])];
+// wireCharts removes any whose section is not on the page.
+function secNav() {
+  const to = [["sec-table", "Table"], ["sec-classes", "By class"], ["ch-value", "Score against cost"], ["ch-bars", "Ranked"], ["ch-size", "Size"], ["ch-progress", "Over time"]];
   return `<nav class="secnav" aria-label="Sections">${to.map(([id, l]) => `<button data-goto="${id}">${l}</button>`).join("")}</nav>`;
 }
 

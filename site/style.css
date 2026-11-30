@@ -20,7 +20,7 @@
   --c-doc: #d2001e;
   --c-gen: #0090c0;
   --c-pipe: #7a9c0d;
-  --quad: rgba(0, 175, 240, 0.08);
+  --quad: rgba(0, 175, 240, 0.05);
   --radius: 2px;
   /* Verdana is BAM's office font. It ships with Windows and macOS, so nothing is downloaded. */
   font-family: Verdana, "DejaVu Sans", "Bitstream Vera Sans", Geneva, Tahoma, sans-serif;
@@ -31,6 +31,7 @@
     --bg: #0b1f26; --panel: #102a33; --ink: #e6eef0; --muted: #9fb2b8; --line: #24424c;
     --accent: #4cc3f0; --accent-soft: #143a48; --closed: #b79be0; --closed-soft: #2a2235;
     --good: #8cb40f; --warn: #e0a24a; --bad: #ff6b6b; --quad: rgba(0, 175, 240, 0.1);
+    --c-doc: #f25c7a; --c-gen: #1fa3d6; --c-pipe: #86ac12;
     color-scheme: dark;
   }
 }
@@ -217,7 +218,7 @@ table.grid.classes tr.few th, table.grid.classes tr.few td, table.grid.classes t
 
 /* ---------- Charts and leaders (charts.js) ---------- */
 .lead-tile .k, .leaders .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
-.leaders { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 8px 0 4px; }
+.leaders { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin: 8px 0 4px; }
 .lead-tile { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--bam-petrol); padding: 14px 16px 12px; min-width: 0; }
 .lead-tile .who { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; margin-top: 6px; overflow-wrap: anywhere; }
 .lead-tile .who a { color: var(--ink); }
@@ -228,7 +229,7 @@ table.grid.classes tr.few th, table.grid.classes tr.few td, table.grid.classes t
 @media (prefers-color-scheme: dark) { .lead-tile .val { color: var(--bam-cyan); } }
 svg.key { width: 14px; height: 14px; flex: none; overflow: visible; }
 
-.secnav { position: sticky; top: 58px; z-index: 4; display: flex; gap: 0; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); margin: 16px 0 12px; }
+.secnav { position: sticky; top: var(--top-h, 58px); z-index: 4; display: flex; gap: 0; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); margin: 16px 0 12px; }
 .secnav button { font: inherit; font-size: 12px; background: none; border: 0; border-right: 1px solid var(--line); color: var(--ink); padding: 8px 14px; cursor: pointer; }
 .secnav button:hover { background: var(--accent-soft); color: var(--accent); }
 
@@ -279,3 +280,5 @@ svg.key { width: 14px; height: 14px; flex: none; overflow: visible; }
   .charthead .tabs { margin-left: 0; }
 }
 .chart .pt text { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+/* Jump targets clear the sticky header and jump bar. */
+#sec-table, #sec-classes, .charthead, #ch-progress { scroll-margin-top: calc(var(--top-h, 58px) + 52px); }
