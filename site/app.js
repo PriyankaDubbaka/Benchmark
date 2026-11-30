@@ -76,6 +76,7 @@ async function overview() {
       ${agreeTile(ov.agreement)}
       <div class="tile"><div class="k">Release</div><div class="v">Nov 30</div><div class="s">v0.1, annotated pages frozen before the final runs</div></div>
     </div>
+    ${leaders(lb, "open", "all")}
     <h2>Leaderboard, top systems</h2>
     ${lb.length ? `<div class="scroll"><table class="grid"><tr><th>System</th><th class="num">Open overall</th><th class="num">Closed overall</th></tr>${top}</table></div>
       <p class="small"><a href="#/leaderboard">Full leaderboard</a></p>` : `<p class="muted">No results yet. ${STATIC ? "Results appear here once summaries are committed to the repository." : 'Start one under <a href="#/runs">Runs</a>.'}</p>`}
@@ -267,10 +268,11 @@ function lbPick(s, view) {
   return { pages: v.pages, scores: { ...v, e5_record_f1: whole ? s.scores.e5_record_f1 ?? null : null }, ci95: v.ci95 || null };
 }
 const ownDrafts = (s) => s.counts.own_draft_pages ?? (s.excluding_own_drafts ? s.counts.pages - s.excluding_own_drafts.pages : 0);
-// "12B", "0.9B", "258M", "about 1B", "4B effective (8B with embeddings)": the first number. Null when there is none.
+// "12B", "0.9B", "258M", "about 1B", "4B effective (8B with embeddings)": the first number. "8x2B" is 16B in total.
+// Null when there is none.
 function paramsB(p) {
-  const m = String(p ?? "").match(/(\d+(?:\.\d+)?)\s*([BM])(?![A-Za-z])/i);
-  return m ? parseFloat(m[1]) / (m[2].toUpperCase() === "M" ? 1000 : 1) : null;
+  const m = String(p ?? "").match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*([BM])(?![A-Za-z])/i);
+  return m ? (m[1] ? +m[1] : 1) * parseFloat(m[2]) / (m[3].toUpperCase() === "M" ? 1000 : 1) : null;
 }
 const isPermissive = (lic) => /^(apache|mit|bsd)/i.test(String(lic ?? "").trim());
 function monthIndex(rel) { // "2026-03" or "2026-03-19" -> months since year 0; "2026" counts as January
@@ -321,7 +323,7 @@ async function leaderboard() {
     const best = {};
     for (const [k] of METRICS) best[k] = Math.max(...items.map((it) => it.p?.scores[k] ?? -1));
     for (const [k] of COSTS) {
-      const xs = items.map((it) => it.s.cost?.[k]).filter((x) => x !== null && x !== undefined && x > 0);
+      const xs = items.map((it) => costVal(it.s.cost, k)).filter((x) => x !== null); // €0 on the CPU counts as best
       best[k] = xs.length ? Math.min(...xs) : null;
     }
     const arrow = (k) => (lbS.sort === k ? (lowIsGood(k) ? " ↑" : " ↓") : "");
@@ -333,9 +335,10 @@ async function leaderboard() {
         return `<td class="num ${items.length > 1 && v !== null && v === best[k] ? "best" : ""}">${pct(v)}${ci(p, k)}</td>`;
       }).join("");
       const costs = COSTS.filter(([k]) => show(k)).map(([k, , , fmt]) => {
-        const x = s.cost?.[k];
-        const cut = k === "output_tokens_per_page" && s.cost?.truncated_pages ? ` <span class="small muted" title="Replies cut off at max_tokens">${s.cost.truncated_pages} cut</span>` : "";
-        return `<td class="num cost ${items.length > 1 && x && x === best[k] ? "best" : ""}">${x === null || x === undefined ? "—" : fmt(x)}${cut}</td>`;
+        const x = finite(s.cost?.[k]); // a string or Infinity in the JSON shows as a dash, not an error
+        const cutN = finite(s.cost?.truncated_pages);
+        const cut = k === "output_tokens_per_page" && cutN ? ` <span class="small muted" title="Replies cut off at max_tokens">${cutN} cut</span>` : "";
+        return `<td class="num cost ${items.length > 1 && x !== null && x === best[k] ? "best" : ""}">${x === null || x === undefined ? "—" : fmt(x)}${cut}</td>`;
       }).join("");
       const n = ownDrafts(s);
       const dagger = n > 0 ? ` <span class="dagger" title="Labels for ${n} of ${s.counts.pages} pages started from this system's own draft. The fair view leaves those pages out for this system.">†</span>` : "";
@@ -344,7 +347,7 @@ async function leaderboard() {
         <td><b>${esc(r.card.name || r.system)}</b>${dagger}<div class="small muted">${esc(r.card.params || "")} · ${esc(r.card.license || "")}${r.card.slice ? " · " + esc(r.card.slice) : ""}</div></td>
         ${cells}${costs}<td class="num">${pages}${p && p.pages < 5 ? ' <span class="pill draft" title="This score rests on too few pages to mean much.">few pages</span>' : ""}${s.publishable === false ? ' <span class="pill draft" title="Fewer than 20 pages: internal only">internal</span>' : ""}${s.counts.gold_pages_not_predicted ? ` <span class="pill no" title="${s.counts.gold_pages_not_predicted} annotated pages were added after this run. Rerun the system to cover them.">stale</span>` : ""}${s.scorer_current === false ? ' <span class="pill draft" title="Scored with an older version of the metrics. Run bambench rescore to update it; no model run is needed.">old scoring</span>' : ""}</td><td class="small muted">${esc(s.finished.slice(0, 10))}</td></tr>`;
     }).join("");
-    const price = all.find((r) => r[track].cost)?.[track].cost.eur_per_hour;
+    const price = finite(all.find((r) => r[track].cost)?.[track].cost.eur_per_hour);
     const opts = (xs, cur) => xs.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("");
     const sel = (ctl, label, xs, cur) => `<label class="ctl">${label}<select data-ctl="${ctl}">${opts(xs, cur)}</select></label>`;
     const filtering = lbS.lic !== "any" || lbS.pub !== "any" || lbS.size !== "any" || lbS.type !== "any" || lbS.fit;
@@ -369,8 +372,6 @@ async function leaderboard() {
       <dt>Pills</dt><dd><span class="pill draft">internal</span> fewer than 20 pages, for internal use only. <span class="pill no">stale</span> scored on fewer pages than are annotated now; it needs a rerun. <span class="pill draft">old scoring</span> scored with an older version of the metrics; <code>bambench rescore</code> updates it with no model run. <span class="pill draft">few pages</span> the view holds fewer than 5 pages.</dd>
       <dt>Cost</dt><dd>Cost is an estimate: the share of one A100 80 GB the system's slice takes (20 GB is a quarter, 40 GB a half, CPU is free) × run time × €${price ?? "?"} per A100 hour. Set BAMBENCH_A100_EUR_PER_HOUR to change the price. Time is measured with the model already loaded, so server start-up is not counted.${all.some((r) => r[track].counts.gold_pages_not_predicted) ? " A row marked stale was scored on fewer pages than are annotated now." : ""}</dd>
     </dl></details>`;
-    const dots = items.map(({ r, p, s }) => ({ name: r.card.name || r.system, sys: r.system, y: p?.scores.overall, x: s.cost?.seconds_per_page }));
-    const speed = speedChart(dots);
     const dated = items.filter((it) => it.p?.scores.overall != null && monthIndex(rel[it.r.system] ?? it.r.card.released) !== null);
     const undated = items.filter((it) => it.p?.scores.overall != null).length - dated.length;
     const prog = progressChart(dated.map((it) => ({ name: it.r.card.name || it.r.system, sys: it.r.system, y: it.p.scores.overall, rel: rel[it.r.system] ?? it.r.card.released, d: monthIndex(rel[it.r.system] ?? it.r.card.released) })));
@@ -383,10 +384,11 @@ async function leaderboard() {
       ${agreeLine(ov?.agreement, track)}
       ${all.length ? `${toolbar}
         <p class="small muted">Showing ${items.length} of ${all.length} ${all.length === 1 ? "system" : "systems"} with a result on this track, sorted by ${esc(metricLabel(lbS.sort))}. ${mod.systems.length} systems are in the benchmark; the others are listed with their status under <a href="#/models">Models</a>.</p>
-        ${items.length ? `<div class="scroll"><table class="grid"><tr><th class="num">#</th><th>System</th>${head}<th class="num">Pages</th><th>Run</th></tr>${body}</table></div>` : `<p class="muted">No system matches these filters.</p>`}
-        ${classResults(rows, track)}
-        ${chartHead("Accuracy against speed", "speed", speed)}${speed}
-        ${chartHead("Progress over time", "progress", prog)}${prog}
+        ${secNav()}
+        ${items.length ? `<div class="scroll" id="sec-table"><table class="grid"><tr><th class="num">#</th><th>System</th>${head}<th class="num">Pages</th><th>Run</th></tr>${body}</table></div>` : `<p class="muted">No system matches these filters.</p>`}
+        ${((c) => (c ? `<div id="sec-classes">${c}</div>` : ""))(classResults(rows, track))}
+        <section id="sec-charts">${lbCharts(items)}</section>
+        <div id="ch-progress">${chartHead("Progress over time", "progress", prog)}</div>${prog}
         ${undated && prog.includes("<svg") ? `<p class="small muted">${undated} system${undated === 1 ? " has" : "s have"} no release date and ${undated === 1 ? "is" : "are"} left out.</p>` : ""}`
         : `<p class="muted">No ${track}-track results yet.</p>`}`;
     $app.querySelectorAll("[data-t]").forEach((b) => (b.onclick = () => { lbTrack = b.dataset.t; store.set("lbTrack", lbTrack); draw(); }));
@@ -408,6 +410,7 @@ async function leaderboard() {
       const svg = $app.querySelector(`svg[data-chart="${b.dataset.png}"]`);
       if (svg) downloadSvgPng(svg, `bambench-${b.dataset.png}-${track}-${todayIso()}.png`).catch((e) => toast(e.message));
     }));
+    wireCharts($app, draw);
     if (focus) $app.querySelector(`[data-ctl="${focus}"]`)?.focus();
   };
   draw();
@@ -455,29 +458,11 @@ function placeLabels(dots, boxes, W, L) {
 }
 const shortName = (n) => n.replace(/\s*\(.*\)$/, "");
 
-// Overall score (up) against seconds per page (left is faster), log scale on time. Top left is best.
-function speedChart(points) {
-  const pts = points.filter((p) => p.y !== null && p.y !== undefined && p.x > 0);
-  if (pts.length < 2) return `<p class="small muted">Needs two systems with timed runs.</p>`;
-  const W = 720, H = 360, L = 52, R = 24, T = 16, B = 44;
-  const lo = Math.log10(Math.min(...pts.map((p) => p.x)) / 1.3), hi = Math.log10(Math.max(...pts.map((p) => p.x)) * 1.3);
-  const ymax = Math.min(1, Math.ceil(Math.max(...pts.map((p) => p.y)) * 10 + 0.5) / 10);
-  const X = (x) => L + ((Math.log10(x) - lo) / (hi - lo)) * (W - L - R);
-  const Y = (y) => T + (1 - y / ymax) * (H - T - B);
-  const xt = [1, 2, 5, 10, 20, 50, 100, 200, 500].filter((v) => Math.log10(v) >= lo && Math.log10(v) <= hi);
-  const yt = []; for (let v = 0; v <= ymax + 1e-9; v += 0.1) yt.push(+v.toFixed(1));
-  const grid = yt.map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="gridline"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${Math.round(v * 100)}</text>`).join("")
-    + xt.map((v) => `<text x="${X(v)}" y="${H - B + 18}" text-anchor="middle">${v}</text>`).join("");
-  const order = [...pts].sort((a, b) => b.y - a.y);
-  const boxes = pts.map((p) => ({ x1: X(p.x) - 6, x2: X(p.x) + 6, y1: Y(p.y) - 6, y2: Y(p.y) + 6 }));
-  const picks = placeLabels(order.map((p) => ({ cx: X(p.x), cy: Y(p.y), label: shortName(p.name) })), boxes, W, L);
-  const dots = order.map((p, i) => `<g class="pt" data-sys="${esc(p.sys)}"><title>${esc(p.name)}: ${pct(p.y)} overall, ${p.x.toFixed(1)} s per page</title>
-    <circle cx="${X(p.x)}" cy="${Y(p.y)}" r="5"/><text x="${picks[i][0]}" y="${picks[i][1]}" text-anchor="${picks[i][2]}">${esc(shortName(p.name))}</text></g>`).join("");
-  return `<div class="scroll"><svg class="chart" data-chart="speed" viewBox="0 0 ${W} ${H}" role="img" aria-label="Overall score against seconds per page">
-    ${grid}<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" class="axis"/>
-    <text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" class="label">Seconds per page (log scale, faster to the left)</text>
-    <text x="14" y="${(T + H - B) / 2}" text-anchor="middle" class="label" transform="rotate(-90 14 ${(T + H - B) / 2})">Overall</text>
-    ${dots}</svg></div>`;
+// Jump links along the leaderboard, like a table of contents. Buttons, because the hash is the route.
+// wireCharts removes any whose section is not on the page.
+function secNav() {
+  const to = [["sec-table", "Table"], ["sec-classes", "By class"], ["ch-value", "Score against cost"], ["ch-bars", "Ranked"], ["ch-size", "Size"], ["ch-progress", "Over time"]];
+  return `<nav class="secnav" aria-label="Sections">${to.map(([id, l]) => `<button data-goto="${id}">${l}</button>`).join("")}</nav>`;
 }
 
 // Overall score (up) against release month (across), with a step line of the best score so far.
@@ -629,7 +614,7 @@ async function systemDetail(id) {
       ["Weights revision", rev ? `<code title="${esc(rev)}">${esc(rev.slice(0, 12))}</code>` : nr],
       ["Time", s.runtime_s != null ? `${esc(s.runtime_s)} s${c?.seconds_per_page != null ? ` (${esc(c.seconds_per_page)} s per page)` : ""}` : nr],
       ["Cost", c?.eur_per_1000_pages != null ? `about €${esc(c.eur_per_1000_pages)} per 1,000 pages` : nr],
-      ["Tokens", c?.output_tokens_per_page != null ? `${esc(c.prompt_tokens_per_page)} in, ${esc(c.output_tokens_per_page)} out per page${c.truncated_pages ? `, ${c.truncated_pages} replies cut off` : ""}` : nr],
+      ["Tokens", c?.output_tokens_per_page != null ? `${esc(c.prompt_tokens_per_page)} in, ${esc(c.output_tokens_per_page)} out per page${finite(c.truncated_pages) ? `, ${finite(c.truncated_pages)} replies cut off` : ""}` : nr],
     ];
     return `<h3>${t} track ${trackPill(t)}</h3><div class="scroll"><table class="grid kv">${line.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table></div>`;
   };
